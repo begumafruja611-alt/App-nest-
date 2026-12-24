@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="theme-color" content="#000000"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SalmaraMart</title>
+<!--
+SETUP
+1. Firebase Console: create a project and a Web app, enable Email/Password sign-in and Firestore.
+2. Paste your config into firebaseConfig below.
+3. Publish these Firestore rules:
+
+rules_version='2';
+service cloud.firestore{match /databases/{db}/documents{
+ function doc(p){return get(/databases/$(db)/documents/$(p[0])/$(p[1])).data;}
+ function me(){return doc(['users',request.auth.uid]);}
+ function has(r){return request.auth!=null&&me().role==r&&me().approved==true&&me().blocked==false;}
+ function only(k){return request.resource.data.diff(resource.data).affectedKeys().hasOnly(k);}
+ function move(a,b){return only(['status'])&&resource.data.status==a&&request.resource.data.status==b;}
+ match /users/{id}{
+  allow read:if request.auth!=null&&(request.auth.uid==id||has('admin'));
+  allow create:if request.auth.uid==id&&request.resource.data.role in ['customer','seller','delivery']
+   &&request.resource.data.approved==(request.resource.data.role=='customer')&&request.resource.data.blocked==false;
+  allow update:if has('admin')||(request.auth.uid==id&&only(['name','phone','address','pin']));
+  allow delete:if has('admin');}
+ match /pins/{id}{allow read:if true;allow write:if has('admin');}
+ match /settings/{id}{allow read:if true;allow write:if has('admin');}
+ match /products/{id}{
+  allow read:if true;
+  allow create:if has('admin')||(has('seller')&&request.resource.data.sellerId==request.auth.uid);
+  allow update:if has('admin')||(has('seller')&&resource.data.sellerId==request.auth.uid&&request.resource.data.sellerId==request.auth.uid);
+  allow delete:if has('admin')||(has('seller')&&resource.data.sellerId==request.auth.uid);}
+ match /orders/{id}{
+  allow read:if (request.auth!=null&&(resource.data.buyerId==request.auth.uid
+    ||resource.data.sellerId==request.auth.uid||resource.data.riderId==request.auth.uid))||has('admin');
+  allow create:if has('customer')&&request.resource.data.buyerId==request.auth.uid&&request.resource.data.riderId==''
+   &&request.resource.data.qty is int&&request.resource.data.qty>0
+   &&request.resource.data.sellerId==doc(['products',request.resource.data.productId]).sellerId
+   &&request.resource.data.price==doc(['products',request.resource.data.productId]).price
+   &&request.resource.data.total==request.resource.data.price*request.resource.data.qty+request.resource.data.fee
+   &&((exists(/databases/$(db)/documents/pins/$(request.resource.data.pin))&&doc(['pins',request.resource.data.pin]).on==true
+       &&(request.resource.data.payment=='UPI'
+         ?request.resource.data.status=='Payment Pending'&&request.resource.data.txn.matches('[A-Za-z0-9]{8,35}')
+         :request.resource.data.payment=='COD'&&request.resource.data.status=='Order Placed'
+           &&(!exists(/databases/$(db)/documents/settings/payment)||doc(['settings','payment']).cod!=false))
+       &&request.resource.data.fee==doc(['pins',request.resource.data.pin]).fee));
+  allow update:if has('admin')
+   ||(has('customer')&&resource.data.buyerId==request.auth.uid&&(move('Order Placed','Cancelled')||move('Awaiting Approval','Cancelled')||move('Delivered','Refund Requested')))
+   ||(has('seller')&&resource.data.sellerId==request.auth.uid&&(move('Order Placed','Confirmed')||move('Confirmed','Packed')||move('Packed','Shipped')))
+   ||(has('delivery')&&resource.data.riderId==request.auth.uid&&(move('Shipped','Out for Delivery')
+     ||(only(['status','otp'])&&resource.data.status in ['Shipped','Out for Delivery']&&request.resource.data.status=='Delivered'
+       &&request.resource.data.otp==doc(['codes',id]).code)))
+   ||(request.auth!=null&&resource.data.status in ['Delivered','Cancelled','Refunded']
+     &&((resource.data.buyerId==request.auth.uid&&only(['hideBuyer']))||(resource.data.sellerId==request.auth.uid&&only(['hideSeller']))
+       ||(resource.data.riderId==request.auth.uid&&only(['hideRider']))));
+  allow delete:if has('admin');}
+ match /codes/{id}{
+  allow read:if request.auth!=null&&get(/databases/$(db)/documents/orders/$(id)).data.buyerId==request.auth.uid;
+  allow create:if request.auth!=null&&getAfter(/databases/$(db)/documents/orders/$(id)).data.buyerId==request.auth.uid
+   &&request.resource.data.keys().hasOnly(['code'])&&request.resource.data.code.matches('[0-9]{6}');
+  allow delete:if has('admin');}
+}}
+
+4. Host the file (for example Firebase Hosting); opening it directly from disk may not work.
+5. Register once, then set that user's role to "admin" in Firestore > users.
+6. Create a Realtime Database and publish these rules (they keep a private copy of each order):
+{"rules":{"orders":{"$id":{
+ ".read":"auth!=null&&data.child('buyerId').val()===auth.uid",
+ ".write":"auth!=null&&!data.exists()&&newData.child('buyerId').val()===auth.uid"}}}}
+7. Enable Storage (needs the Blaze plan) and publish these rules:
+rules_version='2';
+service firebase.storage{match /b/{bucket}/o{
+ match /products/{uid}/{file}{
+  allow read:if true;
+  allow create:if request.auth!=null&&request.auth.uid==uid
+   &&request.resource.size<5*1024*1024&&request.resource.contentType.matches('image/.*')
+   &&firestore.get(/databases/(default)/documents/users/$(uid)).data.role in ['seller','admin']
+   &&firestore.get(/databases/(default)/documents/users/$(uid)).data.approved==true
+   &&firestore.get(/databases/(default)/documents/users/$(uid)).data.blocked==false;}
+}}
+-->
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;800&family=DM+Sans:wght@400;500;700&display=swap');
+:root{--g:#1e3a8a;--y:#ff9f43;--bg:#f3f5fb;--c:#fff;--t:#141c33;--m:#5b6580;--line:#dbe0f0}
+@media(prefers-color-scheme:dark){:root{--bg:#0b1020;--c:#141b30;--t:#e9edf9;--m:#9ea8c4;--line:#2b3555}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;font:16px/1.5 'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(--t)}
+header{position:sticky;top:0;z-index:5;background:var(--g);color:#fff;padding:12px 16px;box-shadow:0 4px 18px #0003}
+header b{display:block;font:800 26px 'Bricolage Grotesque',sans-serif}
+#nav{display:flex;gap:8px;overflow-x:auto;margin-top:8px;padding:2px}
+#nav button{background:#ffffff1f;color:#fff;border:0;border-radius:99px;white-space:nowrap}
+main{max-width:1100px;margin:auto;padding:16px;min-height:75vh}
+h2,h3{font-family:'Bricolage Grotesque',sans-serif;line-height:1.15;margin:0 0 10px}
+main>h2{background:var(--g);color:#fff;font-size:clamp(30px,8vw,52px);padding:32px 22px;border-radius:24px;border-bottom:10px solid var(--y);margin-bottom:16px}
+button,input,select,textarea{font:inherit;padding:10px 14px;border-radius:12px;border:1px solid var(--line);background:var(--c);color:var(--t)}
+button{cursor:pointer;font-weight:700;margin:3px 0;transition:transform .15s,filter .15s}
+button:active{transform:scale(.96)}button:hover{filter:brightness(1.07)}button:disabled{opacity:.5}
+:focus-visible{outline:3px solid var(--y);outline-offset:2px}
+#q{width:100%;border-radius:99px;padding:14px 20px;margin-bottom:6px}
+.p,[data-a=add],[data-a=checkout],[data-a=approve]{background:var(--y);color:#141c33;border-color:var(--y)}
+[data-a=del]{color:#d33b3b}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(155px,1fr));gap:14px;margin-top:16px}
+.card{background:var(--c);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:12px;overflow-wrap:anywhere;box-shadow:0 6px 20px #1e3a8a12}
+.card.item{display:flex;flex-direction:column;align-items:flex-start;padding:10px;margin:0}
+.item br{display:none}.item img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px;background:var(--line);margin-bottom:8px}
+.item b{font-size:17px}.item s,.item small{color:var(--m)}.item button{width:100%}.item small{margin-bottom:auto}
+.card h2{font-size:34px;margin:0}
+dialog{background:var(--c);color:var(--t);border:0;border-radius:22px;padding:22px;width:min(420px,92vw);box-shadow:0 20px 60px #0007}
+dialog::backdrop{background:#060a18bb}dialog img{border-radius:14px}
+dialog input,dialog select,dialog textarea{width:100%;margin:4px 0 12px}
+footer{background:var(--g);color:#fff;text-align:center;padding:28px 16px}
+#msg{position:fixed;bottom:16px;left:16px;right:16px;max-width:460px;margin:auto;background:#141c33;color:#fff;padding:14px 18px;border-radius:14px;border-left:6px solid var(--y);display:none}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
+body{background-image:radial-gradient(#1e3a8a22 1px,transparent 1px);background-size:18px 18px}
+i{font-style:normal;margin-right:6px}#nav button.on{background:var(--y);color:#141c33}
+.admin #nav{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr))}
+.admin #nav button{font-size:12px;border-radius:14px;padding:8px 4px}.admin #nav i{display:block;font-size:20px;margin:0}
+.admin header{position:static}.admin h3{margin-top:18px}
+.tile{display:block;text-align:left;border-radius:22px 22px 22px 4px;border-left:6px solid var(--y);padding:16px;margin:0}
+.tile b{display:block;font:800 32px 'Bricolage Grotesque',sans-serif}
+.person{display:flex;gap:12px}.face{flex:0 0 46px;height:46px;border-radius:50%;background:var(--g);color:#fff;display:grid;place-items:center;font-weight:700}
+.tag{font-size:12px;padding:2px 10px;border-radius:99px}.good{background:#1c9b5b33}.wait{background:#ff9f4355}.bad{background:#d33b3b44}
+@media(min-width:800px){.admin header{position:fixed;inset:0 auto 0 0;width:220px;overflow-y:auto}.admin #nav{display:flex;flex-direction:column}.admin #nav button{font-size:15px;text-align:left;padding:11px 14px}.admin #nav i{display:inline;margin-right:8px}.admin main,.admin footer{margin-left:220px}}
+
+/* Black theme */
+:root{color-scheme:dark;--g:#000;--y:#e9b949;--bg:#000;--c:#0e0e10;--t:#f5f3ee;--m:#a3a099;--line:#2a2a2e}
+body{background:#000;letter-spacing:.005em}
+header{background:#000000e0;backdrop-filter:blur(14px);border-bottom:1px solid var(--line);box-shadow:none}
+header b{color:var(--y);letter-spacing:-.03em}
+#nav button{background:transparent;border:1px solid var(--line)}
+#nav button.on{border-color:var(--y)}
+main>h2{background:linear-gradient(120deg,#1b1b1f,#050505 70%);color:var(--t);border:1px solid var(--line);border-bottom:3px solid var(--y);font-size:clamp(32px,8vw,60px);letter-spacing:-.035em;padding:44px 24px}
+.card{box-shadow:none;transition:border-color .2s}
+.card.item:hover{border-color:var(--y)}
+.item img{background:#18181b}
+.item b{margin-top:2px}
+button{border-radius:99px;background:#161619}
+.p,[data-a=add],[data-a=checkout],[data-a=approve],#nav button.on{background:var(--y);color:#000}
+[data-a=del]{color:#ff6b6b}
+input,select,textarea{background:#000}
+input:focus,select:focus{border-color:var(--y)}
+dialog{border:1px solid var(--line);max-height:90vh}
+dialog::backdrop{background:#000d;backdrop-filter:blur(4px)}
+dialog img{margin-bottom:10px}
+.tile{border-left-color:var(--y)}.tile b{color:var(--y)}
+.face{background:var(--y);color:#000}
+footer{background:#000;color:var(--m);border-top:1px solid var(--line)}
+#msg{background:#161619;border:1px solid var(--line);border-left:4px solid var(--y);z-index:10}
+</style>
+</head>
+<body>
+<header><b>SalmaraMart</b><nav id="nav"></nav></header>
+<main id="app">Loading…</main>
+<footer>SalmaraMart — Cash on Delivery across India, subject to delivery approval.</footer>
+<dialog id="dlg"></dialog><div id="msg" role="status"></div>
+<script type="module">
+import{initializeApp}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import{getAuth,onAuthStateChanged,signInWithEmailAndPassword as signIn,createUserWithEmailAndPassword as signUp,signOut}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import{getFirestore,doc,getDoc,getDocs,setDoc,addDoc,updateDoc,deleteDoc,collection,query,where,runTransaction,writeBatch}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import{getDatabase,ref as dbRef,set as dbSet}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+import{getStorage,ref as fileRef,uploadBytes,getDownloadURL}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyC8PhAqeKoprLEZuteD2Wp4JEq5DWELGYo",
+  authDomain: "salmara-mart.firebaseapp.com",
+  databaseURL: "https://salmara-mart-default-rtdb.firebaseio.com",
+  projectId: "salmara-mart",
+  storageBucket: "salmara-mart.firebasestorage.app",
+  messagingSenderId: "969107242230",
+  appId: "1:969107242230:web:3dcd4456eaab807bf880d7"
+};
+const fb=initializeApp(firebaseConfig),auth=getAuth(fb),db=getFirestore(fb),rtdb=getDatabase(fb),storage=getStorage(fb);
+let me=null,view='shop',cache={},cart={};
+try{cart=JSON.parse(localStorage.cart||'{}')}catch{}
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const toast=m=>{$('#msg').textContent=m;$('#msg').style.display='block';setTimeout(()=>$('#msg').style.display='none',3500)};
+const btn=(a,label,id='')=>`<button data-a="${a}" data-id="${esc(id)}">${label}</button> `;
+const list=async(name,field,val)=>{const s=await getDocs(field?query(collection(db,name),where(field,'==',val)):collection(db,name));const r=s.docs.map(d=>({...d.data(),id:d.id}));r.forEach(x=>cache[x.id]=x);return r};
+const saveCart=()=>{try{localStorage.cart=JSON.stringify(cart)}catch{}};
+
+// turn common share links into direct picture links
+const fix=u=>{u=String(u??'').trim();let m;
+if(m=u.match(/[?&]imgurl=([^&]+)/))return decodeURIComponent(m[1]);
+if(m=u.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:[^#]*&)?id=)([\w-]+)/))return`https://drive.google.com/thumbnail?id=${m[1]}&sz=w1000`;
+if(/dropbox\.com/.test(u))return u.replace(/([?&])dl=0/,'$1raw=1');
+if(/github\.com\/.+\/blob\//.test(u))return u.replace('/blob/','/raw/');
+if(m=u.match(/^https?:\/\/(?:www\.)?imgur\.com\/(\w{5,8})$/))return`https://i.imgur.com/${m[1]}.jpg`;
+return u};
+const noImg='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#18181b"/><text x="150" y="155" fill="#a3a099" font-family="sans-serif" font-size="20" text-anchor="middle">No image</text></svg>');
+document.addEventListener('error',e=>{const i=e.target;if(i.tagName=='IMG'&&i.src!=noImg)i.src=noImg},true);
+const loads=u=>new Promise(ok=>{const i=new Image();i.referrerPolicy='no-referrer';i.onload=()=>ok(true);i.onerror=()=>ok(false);i.src=u});
+const newCode=()=>String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,'0');
+
+// fields: [key,label,value,options]
+function ask(title,fields){return new Promise(done=>{const d=$('#dlg');
+d.innerHTML=`<form method="dialog"><h3>${title}</h3>${fields.map(([k,l,v='',o])=>`<label>${l}${o?`<select name="${k}">${o.map(([a,b])=>`<option value="${esc(a)}" ${a==v?'selected':''}>${esc(b)}</option>`).join('')}</select>`:`<input name="${k}" value="${esc(v)}" ${k=='password'?'type="password"':''} required>`}</label>`).join('')}<button class="p" value="ok">Save</button> <button value="no" formnovalidate>Close</button></form>`;
+d.returnValue='';d.onclose=()=>done(d.returnValue=='ok'?Object.fromEntries(new FormData(d.firstChild)):null);d.showModal()})}
+
+const tabs=()=>!me?['shop','login','register']:{customer:['shop','cart','orders','profile'],seller:['products','orders'],delivery:['orders'],admin:['dashboard','orders','refunds','sellers','delivery','customers','products','areas']}[me.role];
+
+async function render(){
+const ok=!me||(me.approved&&!me.blocked);
+document.body.className=ok&&me?.role=='admin'?'admin':'';
+const icon={shop:'🛍️',cart:'🛒',orders:'📦',profile:'👤',login:'🔑',register:'📝',dashboard:'📊',refunds:'↩️',sellers:'🏪',delivery:'🛵',customers:'👥',products:'🏷️',areas:'📍'};
+$('#nav').innerHTML=(ok?tabs().map(t=>`<button data-a="go" data-id="${t}" class="${t==view?'on':''}"><i>${icon[t]}</i>${t[0].toUpperCase()+t.slice(1)}</button>`).join(''):'')+(me?'<button data-a="logout"><i>🚪</i>Logout</button>':'');
+const app=$('#app');if(!ok)return app.textContent=me.blocked?'Your account is blocked.':'Waiting for admin approval.';
+app.textContent='Loading…';
+try{
+if(view=='shop'){const p=await list('products');app.innerHTML=`<h2>Shop local, delivered to your door</h2><input id="q" placeholder="Search name or category"> ${btn('check','Check my PIN')}<div class="grid">${p.map(x=>`<div class="card item" data-s="${esc((x.name+' '+x.category).toLowerCase())}"><img referrerpolicy="no-referrer" src="${esc(fix(x.image)||noImg)}" alt="${esc(x.name)}"><b>${esc(x.name)}</b><br>₹${x.price} <s>₹${x.mrp}</s> ${x.mrp>x.price?Math.round(100-100*x.price/x.mrp)+'% off':''}<br><small>${esc(x.category)}</small><br>${btn('view','Details',x.id)}${x.stock>0?btn('add','Add to cart',x.id):'Out of stock'}</div>`).join('')||'No products yet.'}</div>`}
+else if(view=='cart'){await list('products');let sum=0;const rows=Object.entries(cart).filter(([id])=>cache[id]).map(([id,q])=>{sum+=cache[id].price*q;return`<div class="card">${esc(cache[id].name)} — ₹${cache[id].price} × ${q} ${btn('less','−',id)}${btn('add','+',id)}${btn('remove','Remove',id)}</div>`}).join('');app.innerHTML=rows?`${rows}<h3>Items: ₹${sum}</h3><p>Delivery charge is added to each item by PIN.</p>${btn('checkout','Checkout')}`:'Your cart is empty. Add something from Shop.'}
+else if(view=='orders'||view=='refunds'){const key={customer:'buyerId',seller:'sellerId',delivery:'riderId'}[me.role];let o=await list('orders',key,me.id);if(me.role!='admin')o=o.filter(x=>!x[{customer:'hideBuyer',seller:'hideSeller',delivery:'hideRider'}[me.role]]);if(view=='refunds')o=o.filter(x=>x.status.startsWith('Refund'));o.sort((a,b)=>b.at-a.at);
+if(me.role=='customer')await Promise.all(o.filter(x=>!['Delivered','Cancelled','Refund Requested','Refunded'].includes(x.status)).map(async x=>{try{const r=doc(db,'codes',x.id),c=await getDoc(r);x.code=c.data()?.code;if(!x.code){const code=newCode();await setDoc(r,{code});x.code=code}}catch{}}));
+app.innerHTML=(me.role=='admin'?`<h3>${view=='refunds'?'Refunds':'All orders'} (${o.length})</h3>`:'')+(o.map(x=>{const s=x.status,r=me.role;let n={seller:{'Order Placed':'Confirmed',Confirmed:'Packed',Packed:'Shipped'},delivery:{Shipped:'Out for Delivery'}}[r]?.[s],h=n?btn('status','Mark '+n,x.id+'|'+n):'';
+if(r=='delivery'){if(['Shipped','Out for Delivery'].includes(s))h+=btn('status','Enter delivery code',x.id+'|Delivered');else if(['Order Placed','Confirmed','Packed'].includes(s))h+='<small>You can enter the delivery code after the seller ships this order.</small><br>'}
+if(r!='admin'&&['Delivered','Cancelled','Refunded'].includes(s))h+=btn('hide','Delete from history',x.id);
+if(r=='admin'&&!['Cancelled','Refunded'].includes(s))h+=btn('norefund',x.noRefund?'Restore refund button':'Remove refund button',x.id);
+if(r=='admin')h+=btn('delorder','Delete order',x.id);
+if(r=='customer'&&['Order Placed','Awaiting Approval'].includes(s))h+=btn('status','Cancel',x.id+'|Cancelled');
+if(r=='customer'&&s=='Delivered'&&!x.noRefund)h+=btn('status','Request refund',x.id+'|Refund Requested');
+if(r=='admin'){if(s=='Payment Pending')h+=btn('payok','Approve payment',x.id)+btn('status','Reject payment',x.id+'|Cancelled');if(s=='Awaiting Approval')h+=btn('approve','Approve delivery',x.id)+btn('status','Not deliverable',x.id+'|Cancelled');if(s=='Refund Requested')h+=btn('status','Approve refund',x.id+'|Refunded')+btn('status','Reject refund',x.id+'|Delivered');h+=btn('assign','Assign delivery',x.id)+btn('setstatus','Change status',x.id)}
+return`<div class="card"><b>${esc(x.name)} × ${x.qty}</b> — ₹${x.total} (delivery ₹${x.fee})<br>Status: ${esc(s)}<br>${x.payment=='UPI'?`Paid by UPI · Txn: <b>${esc(x.txn)}</b><br>`:''}${x.buyerName?esc(x.buyerName)+'<br>':''}${esc(x.address)}, ${esc(x.pin)} · ${esc(x.phone)}<br>${x.code?`Delivery code: <b>${esc(x.code)}</b><br><small>Tell this code to the delivery partner only when you receive the order.</small><br>`:''}${h}</div>`}).join('')||'No orders yet.')}
+else if(view=='products'){const p=await list('products',me.role=='seller'?'sellerId':null,me.id);app.innerHTML=btn('edit','Add product')+p.map(x=>`<div class="card">${esc(x.name)} — ₹${x.price}, stock ${x.stock}<br>${btn('edit','Edit',x.id)}${btn('del','Delete','products|'+x.id)}</div>`).join('')}
+else if(['sellers','delivery','customers'].includes(view)){
+const role={sellers:'seller',delivery:'delivery',customers:'customer'}[view];
+const[u,o,p]=await Promise.all(['users','orders','products'].map(n=>list(n)));const r=u.filter(x=>x.role==role);
+app.innerHTML=`<h3>${view[0].toUpperCase()+view.slice(1)} (${r.length})</h3>`+(r.map(x=>{
+const mine=o.filter(y=>y[{seller:'sellerId',delivery:'riderId',customer:'buyerId'}[role]]==x.id),done=mine.filter(y=>y.status=='Delivered'),money=done.reduce((s,y)=>s+y.total,0);
+const info=role=='seller'?`${p.filter(y=>y.sellerId==x.id).length} products, ${mine.length} orders, ₹${money} sales`:role=='delivery'?`${mine.length-done.length} other orders, ${done.length} delivered`:`${mine.length} orders, ₹${money} spent`;
+const[tag,cls]=x.blocked?['Blocked','bad']:x.approved?['Active','good']:['Pending','wait'];
+return`<div class="card person"><span class="face">${esc((x.name||'?')[0].toUpperCase())}</span><div><b>${esc(x.name)}</b> <span class="tag ${cls}">${tag}</span><br><small>${info}</small><br>${esc(x.phone||'')}<br>${role=='customer'?'':btn('flag',x.approved?'Revoke approval':'Approve',x.id+'|approved')}${btn('flag',x.blocked?'Unblock':'Block',x.id+'|blocked')}${btn('del','Delete','users|'+x.id)}</div></div>`}).join('')||'Nobody here yet.')}
+else if(view=='areas'){const a=await list('pins');app.innerHTML=btn('area','Add location')+a.map(x=>`<div class="card">${esc(x.district)}, ${esc(x.state)} — ${x.id}<br>₹${x.fee} · ${x.on?'Enabled':'Disabled'}<br>${btn('area','Edit',x.id)}${btn('del','Delete','pins|'+x.id)}</div>`).join('')}
+else if(view=='dashboard'){const[u,p,o,areas]=await Promise.all(['users','products','orders','pins'].map(n=>list(n)));const count=r=>u.filter(x=>x.role==r).length,st=s=>o.filter(x=>x.status==s).length;
+const tile=([k,v,to])=>`<button class="tile" data-a="go" data-id="${to}"><b>${v}</b>${k}</button>`;
+app.innerHTML=`<h2>Admin panel</h2>${btn('payset','Payment settings (UPI QR / COD)')}<h3>Needs your attention</h3><div class="grid">${[['Sellers and riders waiting',u.filter(x=>!x.approved).length,u.some(x=>!x.approved&&x.role=='delivery')?'delivery':'sellers'],['UPI payments to verify',st('Payment Pending'),'orders'],['Orders awaiting approval',st('Awaiting Approval'),'orders'],['Refund requests',st('Refund Requested'),'refunds']].map(tile).join('')}</div><h3>Store overview</h3><div class="grid">${[['Delivered revenue','₹'+o.filter(x=>x.status=='Delivered').reduce((s,x)=>s+x.total,0),'orders'],['Orders',o.length,'orders'],['Sellers',count('seller'),'sellers'],['Delivery partners',count('delivery'),'delivery'],['Customers',count('customer'),'customers'],['Products',p.length,'products'],['Delivery areas',areas.length,'areas']].map(tile).join('')}</div>`}
+else if(view=='profile'){app.innerHTML=`<div class="card">${esc(me.name)}<br>${esc(me.address||'No address saved')} ${esc(me.pin||'')}<br>${btn('profile','Edit profile')}</div>`}
+}catch(e){app.textContent='Could not load: '+e.message}}
+
+const actions={
+go:v=>{view=v},
+logout:()=>signOut(auth),
+async login(){const f=await ask('Login',[['email','Email'],['password','Password']]);if(f)await signIn(auth,f.email,f.password)},
+async register(){const f=await ask('Register',[['name','Name or shop name'],['email','Email'],['password','Password (6+ characters)'],['role','I am a','customer',[['customer','Customer'],['seller','Seller'],['delivery','Delivery partner']]]]);if(!f)return;
+const c=await signUp(auth,f.email,f.password);me={name:f.name,role:f.role,approved:f.role=='customer',blocked:false};await setDoc(doc(db,'users',c.user.uid),me);me.id=c.user.uid;view=tabs()[0]},
+async check(){const f=await ask('Delivery check',[['pin','6-digit PIN code']]);if(!f)return;const a=(await getDoc(doc(db,'pins',f.pin))).data();toast(a?.on?`Delivery available. Charge ₹${a.fee}`:'Sorry, we do not deliver to this PIN yet.')},
+view(id){const x=cache[id],d=$('#dlg');d.innerHTML=`<form method="dialog"><h3>${esc(x.name)}</h3>${(x.images?.length?x.images:[x.image]).map(u=>`<img referrerpolicy="no-referrer" src="${esc(fix(u)||noImg)}" width="100%" alt="">`).join('')}<p>${esc(x.description)}</p><p>₹${x.price} · stock ${x.stock}</p><button>Close</button></form>`;d.onclose=null;d.showModal()},
+add(id){cart[id]=Math.min((cart[id]||0)+1,cache[id].stock);saveCart();toast('Cart updated')},
+less(id){if(--cart[id]<1)delete cart[id];saveCart()},
+remove(id){delete cart[id];saveCart()},
+async checkout(){if(!me||me.role!='customer')return toast('Log in as a customer to order');
+const areas=(await list('pins')).filter(x=>x.on);if(!areas.length)return toast('No delivery areas are available yet');
+const uniq=v=>[...new Set(v)].sort(),opts=(v,l)=>[['',l],...v.map(x=>[x,x])],clean=v=>String(v??'').trim();
+const mine=areas.find(x=>x.id==me.pin)||{},inState=v=>areas.filter(x=>clean(x.state)==v),inDistrict=(a,b)=>inState(a).filter(x=>clean(x.district)==b);
+const form=ask('Delivery address',[['buyerName','Full name',me.name],['state','State',clean(mine.state),opts(uniq(areas.map(x=>clean(x.state))),'Select state')],['district','District',clean(mine.district),opts(uniq(inState(clean(mine.state)).map(x=>clean(x.district))),'Select district')],['pin','PIN code',mine.id,opts(inDistrict(clean(mine.state),clean(mine.district)).map(x=>x.id),'Select PIN code')],['address','House, street, village or town',me.address],['phone','Phone',me.phone]]);
+const st=$('#dlg [name=state]'),ds=$('#dlg [name=district]'),pn=$('#dlg [name=pin]');st.required=ds.required=pn.required=true;
+const fill=(el,v,l)=>el.innerHTML=opts(v,l).map(([a,b])=>`<option value="${esc(a)}">${esc(b)}</option>`).join('');
+st.onchange=()=>{fill(ds,uniq(inState(st.value).map(x=>clean(x.district))),'Select district');fill(pn,[],'Select PIN code')};
+ds.onchange=()=>fill(pn,inDistrict(st.value,ds.value).map(x=>x.id),'Select PIN code');
+const f=await form;if(!f)return;
+const a=(await getDoc(doc(db,'pins',f.pin))).data();
+if(!a?.on)return toast('Delivery is not available for this PIN');
+const set=(await getDoc(doc(db,'settings','payment'))).data()||{};
+const ways=[...(set.cod!==false?[['COD','Cash on Delivery']]:[]),...(set.qr?[['UPI','UPI (scan QR)']]:[])];
+if(!ways.length)return toast('No payment method is available right now');
+const pay=await ask('Payment',[['payment','Choose payment method',ways[0][0],ways]]);if(!pay)return;
+let txn='';
+if(pay.payment=='UPI'){const total=Object.entries(cart).reduce((t,[id,q])=>cache[id]&&cache[id].stock>=q?t+cache[id].price*q+a.fee:t,0);if(!total)return toast('Check stock for items in cart');
+const form2=ask('Pay ₹'+total+' by UPI',[['txn','Transaction ID / UTR number']]);
+$('#dlg h3').insertAdjacentHTML('afterend',`<img referrerpolicy="no-referrer" src="${esc(fix(set.qr))}" width="100%" alt="UPI QR code"><p>Scan, pay ₹${total}, then enter the transaction ID.</p>`);
+const u=await form2;if(!u)return;txn=u.txn.replace(/\s/g,'');if(!/^[A-Za-z0-9]{8,35}$/.test(txn))return toast('Enter a valid transaction ID')}
+for(const[id,qty]of Object.entries(cart)){const p=cache[id];if(!p||p.stock<qty){toast('Check stock for items left in cart');continue}
+const fee=a.fee;const order=doc(collection(db,'orders')),batch=writeBatch(db);batch.set(order,{...f,address:`${f.address}, ${f.district}, ${f.state}`,productId:id,name:p.name,qty,price:p.price,fee,total:p.price*qty+fee,buyerId:me.id,sellerId:p.sellerId,riderId:'',status:txn?'Payment Pending':'Order Placed',payment:pay.payment,txn,at:Date.now()});batch.set(doc(db,'codes',order.id),{code:newCode()});await batch.commit();try{await dbSet(dbRef(rtdb,'orders/'+order.id),{buyerId:me.id,sellerId:p.sellerId,buyerName:f.buyerName,phone:f.phone,address:`${f.address}, ${f.district}, ${f.state}`,pin:f.pin,product:p.name,qty,total:p.price*qty+fee,at:Date.now()})}catch(e){console.warn('Realtime Database copy failed',e)}delete cart[id];saveCart()}
+view='orders'},
+async status(v){const[id,s]=v.split('|');
+if(s=='Delivered'&&me.role=='delivery'){const f=await ask('Enter delivery code',[['otp','6-digit code from the customer']]);if(!f)return;
+try{await updateDoc(doc(db,'orders',id),{status:s,otp:f.otp.trim()});toast('Delivery complete')}catch(e){if(e.code!='permission-denied')throw e;toast('Wrong delivery code')}return}
+if(!confirm(`Set order to ${s}?`))return;const ref=doc(db,'orders',id);
+if(s=='Confirmed'&&me.role=='seller')await runTransaction(db,async t=>{const pr=doc(db,'products',cache[id].productId),p=(await t.get(pr)).data();if(!p||p.stock<cache[id].qty)throw Error('Not enough stock');t.update(pr,{stock:p.stock-cache[id].qty});t.update(ref,{status:s})});
+else await updateDoc(ref,{status:s})},
+async payok(id){if(!confirm('Have you received this money? Confirm the order?'))return;await runTransaction(db,async t=>{const or=doc(db,'orders',id),o=(await t.get(or)).data();if(o.status!='Payment Pending')throw Error('Order already updated');const pr=doc(db,'products',o.productId),p=(await t.get(pr)).data();if(!p||p.stock<o.qty)throw Error('Not enough stock');t.update(pr,{stock:p.stock-o.qty});t.update(or,{status:'Confirmed'})})},
+async payset(){const rf=doc(db,'settings','payment'),x=(await getDoc(rf)).data()||{};
+const form=ask('Payment settings',[['cod','Cash on Delivery',String(x.cod!==false),[['true','Available'],['false','Not available']]],['qr','UPI QR image URL',x.qr||'']]);
+$('#dlg [name=qr]').required=false;$('#dlg [name=qr]').parentElement.insertAdjacentHTML('afterend','<label>Or upload QR image<input type="file" id="qrfile" accept="image/*"></label>');
+const f=await form;if(!f)return;let qr=fix(f.qr);const file=$('#qrfile').files[0];
+if(file){const at=fileRef(storage,`products/${me.id}/qr-${Date.now()}`);await uploadBytes(at,file,{contentType:file.type});qr=await getDownloadURL(at)}
+await setDoc(rf,{cod:f.cod=='true',qr});toast('Payment settings saved')},
+async approve(id){const o=cache[id],f=await ask('Approve delivery',[['fee','Delivery charge ₹','0']]);if(f&&+f.fee>=0)await updateDoc(doc(db,'orders',id),{fee:+f.fee,total:o.price*o.qty+ +f.fee,status:'Order Placed'})},
+async assign(id){const r=(await list('users','role','delivery')).filter(x=>x.approved&&!x.blocked);if(!r.length)return toast('No approved delivery partners');const f=await ask('Assign delivery',[['r','Partner',cache[id].riderId,r.map(x=>[x.id,x.name])]]);if(f)await updateDoc(doc(db,'orders',id),{riderId:f.r})},
+async setstatus(id){const f=await ask('Change status',[['s','Status',cache[id].status,['Payment Pending','Awaiting Approval','Order Placed','Confirmed','Packed','Shipped','Out for Delivery','Delivered','Cancelled','Refund Requested','Refunded'].map(x=>[x,x])]]);if(f)await updateDoc(doc(db,'orders',id),{status:f.s})},
+async edit(id){const x=cache[id]||{},old=x.images?.length?x.images:[x.image||''];
+const urls=Array.from({length:Math.max(3,old.length)},(_,i)=>['img'+i,i?`Image URL ${i+1} (optional)`:'Image URL 1',old[i]||'']);
+const form=ask('Product',[['name','Name',x.name],['description','Description',x.description],...urls,['category','Category',x.category],['mrp','Original price',x.mrp],['price','Selling price',x.price],['stock','Stock',x.stock]]);
+const inputs=()=>[...document.querySelectorAll('#dlg [name^=img]')];inputs().forEach(i=>i.required=false);
+inputs().at(-1).parentElement.insertAdjacentHTML('afterend','<button type="button" id="more">+ Add more image</button><label>Or upload photos (optional)<input type="file" id="files" accept="image/*" multiple></label>');
+$('#more').onclick=()=>{const n=inputs().length;$('#more').insertAdjacentHTML('beforebegin',`<label>Image URL ${n+1} (optional)<input name="img${n}"></label>`)};
+const f=await form;if(!f)return;
+const files=[...$('#files').files],images=Object.keys(f).filter(k=>k.startsWith('img')).map(k=>{const u=f[k].trim();delete f[k];return fix(u)}).filter(Boolean);
+f.mrp=+f.mrp;f.price=+f.price;f.stock=+f.stock;if(!(f.price>0&&f.mrp>=f.price&&f.stock>=0))return toast('Check prices and stock');
+if(!images.length&&!files.length)return toast('Add at least one image');
+if(files.some(x=>x.size>=5*1024*1024))return toast('Each photo must be under 5 MB');
+if(!(await Promise.all(images.map(loads))).every(Boolean)&&!confirm('An image link does not open as a picture. Save anyway?'))return;
+if(files.length)toast('Uploading photos…');
+for(const[i,file]of files.entries()){const at=fileRef(storage,`products/${me.id}/${Date.now()}-${i}`);await uploadBytes(at,file,{contentType:file.type});images.push(await getDownloadURL(at))}
+f.images=images;f.image=images[0];
+if(id)await updateDoc(doc(db,'products',id),f);else await addDoc(collection(db,'products'),{...f,sellerId:me.id})},
+async area(id){const x=cache[id]||{};const f=await ask('Delivery location',[['pin','PIN code',id],['district','District',x.district],['state','State',x.state],['fee','Delivery charge ₹',x.fee??40],['on','Delivery',String(x.on??true),[['true','Enabled'],['false','Disabled']]]]);if(!f)return;
+const{pin,...d}=f;if(!/^[1-9]\d{5}$/.test(pin)||!(+d.fee>=0))return toast('Check PIN and charge');await setDoc(doc(db,'pins',pin),{...d,fee:+d.fee,on:d.on=='true'});if(id&&id!=pin)await deleteDoc(doc(db,'pins',id))},
+async del(v){const[c,id]=v.split('|');if(confirm('Delete this?'))await deleteDoc(doc(db,c,id))},
+async hide(id){if(confirm('Delete this order from your history?'))await updateDoc(doc(db,'orders',id),{[{customer:'hideBuyer',seller:'hideSeller',delivery:'hideRider'}[me.role]]:true})},
+async norefund(id){await updateDoc(doc(db,'orders',id),{noRefund:!cache[id].noRefund})},
+async delorder(id){if(!confirm('Permanently delete this order for everyone? It also leaves your sales totals.'))return;await deleteDoc(doc(db,'codes',id));await deleteDoc(doc(db,'orders',id))},
+async flag(v){const[id,k]=v.split('|');await updateDoc(doc(db,'users',id),{[k]:!cache[id][k]})},
+async profile(){const f=await ask('Profile',[['name','Name',me.name],['phone','Phone',me.phone],['address','Address',me.address],['pin','PIN code',me.pin]]);if(f){await updateDoc(doc(db,'users',me.id),f);Object.assign(me,f)}}
+};
+
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b)return;let{a,id}=b.dataset;
+if(a=='go'&&['login','register'].includes(id))a=id;
+b.disabled=true;try{await actions[a](id);if(!['check','view','logout','login'].includes(a))await render()}catch(x){toast(x.message)}b.disabled=false});
+document.addEventListener('input',e=>{if(e.target.id=='q')document.querySelectorAll('.item').forEach(c=>c.hidden=!c.dataset.s.includes(e.target.value.toLowerCase()))});
+onAuthStateChanged(auth,async u=>{try{me=null;if(u){const d=await getDoc(doc(db,'users',u.uid));if(d.exists())me={...d.data(),id:u.uid}}view=me?tabs()[0]:'shop';await render()}catch(x){toast(x.message)}});
+</script>
+</body>
+</html>
